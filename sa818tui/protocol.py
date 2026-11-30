@@ -1,5 +1,6 @@
 """SA818S serial protocol, following the NiceRF SA818S datasheet V1.3."""
 
+import errno
 import termios
 import time
 from dataclasses import dataclass, replace
@@ -9,6 +10,9 @@ import serial
 
 BAUDRATE = 9600
 CONNECT_ATTEMPTS = 3
+# A new device node may be listed before udev has set its permissions.
+OPEN_ATTEMPTS = 6
+OPEN_RETRY_DELAY = 0.25  # seconds
 NO_TONE = "0000"
 BANDS = ((Decimal(134), Decimal(174)), (Decimal(400), Decimal(470)))
 FREQUENCY_STEP = Decimal("0.0125")  # MHz
@@ -51,6 +55,10 @@ class RadioError(Exception):
 
 class NoReplyError(RadioError):
   """The radio did not answer a command in time."""
+
+
+class UnreadableSettingsError(RadioError):
+  """The radio answered with settings that cannot be understood."""
 
 
 def parse_frequency(text):
@@ -99,7 +107,7 @@ class Settings:
     """Parse the module's comma-separated fields.
 
     Values are not range checked, so that whatever the radio holds can be
-    shown. Only text of the wrong shape raises RadioError.
+    shown. Only text of the wrong shape raises UnreadableSettingsError.
     """
     try:
       wide, tx_freq, rx_freq, tx_tone, squelch, rx_tone = (
@@ -107,7 +115,8 @@ class Settings:
       return cls({"0": False, "1": True}[wide], tx_freq, rx_freq,
                  tx_tone.upper(), int(squelch), rx_tone.upper())
     except (KeyError, ValueError):
-      raise RadioError(f"Unexpected settings from the radio: {text}") from None
+      raise UnreadableSettingsError(
+        f"Unexpected settings from the radio: {text}") from None
 
 
 def _discard(_line):
@@ -168,9 +177,16 @@ class Radio:
     self._command(f"AT+DMOSETGROUP={fields}", "+DMOSETGROUP:", "settings")
 
   def program(self, settings):
-    """Write `settings` and read them back. Return (before, after)."""
+    """Write `settings` and read them back. Return (before, after).
+
+    `before` is None if the old settings could not be understood, which does
+    not stop them being replaced.
+    """
     settings = settings.validated()
-    before = self.read()
+    try:
+      before = self.read()
+    except UnreadableSettingsError:
+      before = None
     self.write(settings)
     try:
       after = self.read()
@@ -197,13 +213,22 @@ class Radio:
     self._command(f"AT+SETTAIL={int(enabled)}", "+DMOSETTAIL:", "tail tone")
 
   def _open(self):
-    """Open the serial port for exclusive use."""
-    try:
-      self._serial = self._serial_factory(
-        self.port, BAUDRATE, timeout=0.2, write_timeout=self.timeout,
-        exclusive=True)
-    except (serial.SerialException, OSError) as err:
-      raise RadioError(f"Cannot open {self.port}: {err}") from err
+    """Open the serial port for exclusive use.
+
+    Denied access is retried briefly, in case the device has only just
+    appeared.
+    """
+    for attempts_left in reversed(range(OPEN_ATTEMPTS)):
+      try:
+        self._serial = self._serial_factory(
+          self.port, BAUDRATE, timeout=0.2, write_timeout=self.timeout,
+          exclusive=True)
+        return
+      except (serial.SerialException, OSError, termios.error) as err:
+        denied = getattr(err, "errno", None) in (errno.EACCES, errno.EPERM)
+        if not (denied and attempts_left):
+          raise RadioError(f"Cannot open {self.port}: {err}") from err
+      time.sleep(OPEN_RETRY_DELAY)
 
   def _connect(self):
     """Perform the handshake, retrying if there is no answer."""

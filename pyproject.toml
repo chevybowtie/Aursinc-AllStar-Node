@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "Terminal UI for reading and programming SA818S radio dongles"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { file = "LICENSE" }
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
 dependencies = ["pyserial>=3.5", "textual>=2.1"]
 
 [project.scripts]

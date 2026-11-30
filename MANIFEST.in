@@ -1,0 +1,2 @@
+# The tests share this module; setuptools only picks up test_*.py itself.
+include tests/fakes.py

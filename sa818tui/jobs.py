@@ -4,10 +4,19 @@ Each job takes an open Radio as its last argument and returns an Outcome.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Optional
 
 from .display import summarize
 from .protocol import Settings
+
+
+class JobKind(Enum):
+  """What a job does. The value is shown while it runs."""
+
+  READ = "Reading..."
+  PROGRAM = "Programming..."
+  SETTING = "Sending..."
 
 
 @dataclass(frozen=True)
@@ -38,8 +47,8 @@ def program_settings(wanted, radio):
     message = ("The radio accepted the command, but what it reports differs "
                "from the form.")
     severity = "error"
-  return Outcome(message, severity, after, firmware,
-                 (f"Before: {summarize(before)}",))
+  old = summarize(before) if before else "settings could not be read"
+  return Outcome(message, severity, after, firmware, (f"Before: {old}",))
 
 
 def send_setting(change, confirmation, radio):

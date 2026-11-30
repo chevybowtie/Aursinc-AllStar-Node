@@ -1,169 +1,296 @@
-# WINDOWS SA-818 SA818  SR110  SR-FRS Radio Module Programming Tools for win7 win10 x64
+# SA818S Programmer for AllStarLink USB Dongles
 
-## Linux terminal UI for SA818S dongles
+`sa818-tui` is a Linux terminal application that reads and programs the NiceRF
+SA818S radio module in AURSINC AllStar USB dongles. It runs in a terminal.
 
-`sa818-tui` reads and programs SA818S radios from a terminal, including over
-SSH. It does not support SR-FRS modules; use `srfrs.py` (below) for those.
+![The sa818-tui main screen, showing a radio's settings beside the new settings
+form and the suggested AllStarLink configuration](docs/sa818-tui.svg)
 
-Install it from a clone of this repository, then run it:
+*Screenshot taken with simulated radio data.*
 
-```
-$ pipx install .
-$ sa818-tui
-```
+## Contents
 
-Your user needs access to the serial port (on Debian, the `dialout` group).
+- [Features](#features)
+- [Supported hardware](#supported-hardware)
+- [Installation](#installation)
+- [Usage](#usage)
+- [AllStarLink configuration](#allstarlink-configuration)
+- [Troubleshooting](#troubleshooting)
+- [Other tools in this repository](#other-tools-in-this-repository)
+- [Development](#development)
+- [Credits and license](#credits-and-license)
 
-1. Plug the USB-C connector in the **PROGRAM** orientation. The dongle is
-   detected and its settings are read.
-2. Edit the new settings and press **F2**. The program writes them, reads them
-   back and reports whether they match.
-3. To program another dongle the same way, plug it in and press **F2**. The form
-   keeps your settings.
-4. Flip the connector to **USE** for normal operation.
+## Features
 
-Press **F5** to read the radio again and **F10** to quit.
+- Detects dongles automatically and identifies each by its USB port
+- Reads the settings and firmware version stored in the radio
+- Programs frequencies, CTCSS or DCS tones, bandwidth and squelch
+- Verifies every programming operation by reading the settings back
+- Keeps your settings on screen, so several radios can be programmed alike
+- Sets volume, audio filters and tail tone
+- Suggests AllStarLink configuration for the selected dongle
+- Shows the raw serial traffic for diagnosis
 
-With several dongles plugged in, pick one from the list at the top. Each is
-named by its USB port because the adapters have no serial numbers. Use
-`--port /dev/ttyUSB0` if your adapter is not a CH340.
+> [!IMPORTANT]
+> You are responsible for operating legally. Transmit only on frequencies your
+> license and local band plan permit, and identify your station as required.
+> Connect a suitable antenna or dummy load before transmitting.
 
-Volume, filters and tail tone are under "Audio settings". They can be set but
-not read back, and each is sent only when you press its button. The earlier
-settings of a radio are shown in "Serial log" each time you program it.
+## Supported hardware
 
-"AllStarLink settings" suggests `simpleusb.conf` and `rpt.conf` values for the
-dongle last selected, including its `devstr`. Treat them as a starting point and
-check receive and transmit with `simpleusb-tune-menu`.
+| Item | Details |
+|---|---|
+| Radio module | SA818S; developed with an SA818S-CE (400–470 MHz), firmware `SA818S_V1.1` |
+| Programming interface | CH340 USB serial adapter (`1a86:7523`), 9600 baud, 8N1 |
+| Audio and control interface | C-Media CM108B (`0d8c:0012`) |
 
-Run the tests, which need no hardware, with
-`python3 -m unittest discover tests` (requires `textual` and `pyserial`). Check
-the style with `ruff check`.
+Hardware testing has been limited to AURSINC dongles with this module.
+SR-FRS modules use a different command format and are not supported by
+`sa818-tui`; see [SR-FRS command-line tool](#sr-frs-command-line-tool).
 
-**Before transmitting, consult the band plan for your country and use only a
-frequency you are allowed to use.**
+### PROGRAM and USE modes
 
-## Windows tools
+The orientation of the USB-C plug on the dongle selects its mode:
 
-<img src="Change FREQ.jpg" width="550" height="800" />
-2023/02 add new Windows x64 tools for SA818 SA-818 SRFRS SR110 both Module Support now!
+| Mode | The computer sees | Purpose |
+|---|---|---|
+| **PROGRAM** | A serial port | Reading and programming the radio |
+| **USE** | A sound card | Normal operation, for example with AllStarLink |
 
+The radio cannot be read or programmed in USE mode.
 
-## pls download SA818_SR110_Tools.zip
+## Installation
 
-## use usb cable connect COM port install CH340 USB Driver to SET Freq
---------------------------------------------------------------------------
-My friend (W6IPA) and I developed a versatile Raspberry-Pi hat that
-can be used for Allstar, Echolink, APRS, or any digital modes.
+### Requirements
 
-We use the program in this GitHub repository to program the radio
-module SR-FRS used for the Pi-Hat.
+- Linux
+- Python 3.9 or later
+- [pyserial](https://pypi.org/project/pyserial/) 3.5 or later and
+  [Textual](https://textual.textualize.io/) 2.1 or later (installed
+  automatically by `pipx`)
 
-**Before programming the SR-FRS module, make sure you consult the band
-plan for your country and transmit on a frequency you are allowed to
-use.**
+Tested on Debian 13 with Python 3.13 and Textual 2.1.2 and 8.2.8.
 
-## Intallation
+### Install with pipx
 
-```
-$ git clone https://github.com/jumbo5566/SRFRS
-
-```
-
-## Example
-
-```
-[root@allstar ~]# python srfrs.py version
-SRFRS: INFO: Firmware version: 110U-V223
-
-[root@alarmpi SRFRS]# python srfrs.py radio --frequency 438.500
-SRFRS: INFO: +DMOSETGROUP:0, RX frequency: 438.5000, TX frequency: 438.5000, squelch: 4, OK
-
-[root@alarmpi SRFRS]# python srfrs.py radio --frequency 438.500 --offset -5
-SRFRS: INFO: +DMOSETGROUP:0, RX frequency: 438.5000, TX frequency: 433.5000, squelch: 4, OK
-
-[root@allstar ~]# python srfrs.py radio --frequency 145.230 --offset -.6 --ctcss 100
-SRFRS: INFO: +DMOSETGROUP:0, RX frequency: 145.2300, TX frequency: 144.6300, ctcss: 100.0, squelch: 4, OK
-
-[root@allstar ~]# python srfrs.py volume --level 5
-SRFRS: INFO: +DMOSETVOLUME:0 Volume level: 5
+```bash
+sudo apt install git pipx
+git clone https://github.com/chevybowtie/Aursinc-AllStar-Node.git
+cd Aursinc-AllStar-Node
+pipx install .
 ```
 
-If you use an FTDI dongle to program the SRFRS module the USB port can
-be specified with the `--port` argument
+If your shell cannot find `sa818-tui`, run `pipx ensurepath` and open a new
+terminal.
 
+To update an existing installation:
+
+```bash
+git pull
+pipx install --force .
 ```
-[root@allstar ~]# python srfrs.py --port /dev/ttyAMA0 volume --level 5
-SRFRS: INFO: +DMOSETVOLUME:0 Volume level: 5
+
+### Run without installing
+
+On Debian, you can use the distribution packages and run from the repository:
+
+```bash
+sudo apt install python3-serial python3-textual
+python3 -m sa818tui
+```
+
+### Serial port access
+
+Your user account needs permission to open the serial port. On Debian and
+derivatives, add it to the `dialout` group, then log out and back in:
+
+```bash
+sudo usermod -aG dialout "$USER"
 ```
 
 ## Usage
 
-This program has for sections:
-
- - radio: Program the radio's frequency, tone and squelch level
- - volume: Set the volume level
- - version: display the firmware version of the SR-FRS module
-
-```
-usage: srfrs [-h] [--port PORT] [--debug]
-                {radio,volume,filters,version} ...
-
-generate configuration for switch port
-
-positional arguments:
-  {radio,volume,filters,version}
-    radio               Program the radio (frequency/tome/squelch)
-    volume              Set the volume level
-    filters             Set filters
-    version             Show the firmware version of the SA818
-
-optional arguments:
-  -h, --help            show this help message and exit
-  --port PORT           Serial port [default: linux console port]
-  --debug
+```bash
+sa818-tui                       # detect dongles automatically
+sa818-tui --port /dev/ttyUSB0   # use a specific serial port
 ```
 
-### Radio
+### Program a radio
 
+1. Connect the dongle in **PROGRAM** orientation. It is detected and read
+   automatically.
+2. Edit the values under **New settings**. An asterisk (`*`) under **On the
+   radio** marks each value that differs.
+3. Press **F2**. The application writes the settings, reads them back and reports
+   whether they match.
+4. To program another dongle identically, connect it and press **F2** again.
+5. Return each dongle to **USE** orientation.
+
+If more than one dongle is connected, choose one from the list at the top.
+
+If you press **F2** before the application is ready, for example while it is
+still reading a newly connected radio, nothing is written and the status line
+tells you to press it again. Problems with a write stay on screen until your next
+action.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| **F2** | Program the radio |
+| **F5** | Read the radio |
+| **F10** | Quit, after any write in progress has finished |
+
+### Radio settings
+
+| Setting | Accepted values |
+|---|---|
+| RX and TX frequency | 134–174 MHz or 400–470 MHz, in 12.5 kHz steps. The module's own band limits also apply. |
+| RX and TX tone | None, 38 CTCSS tones, or 83 DCS codes (normal or inverted) |
+| Bandwidth | 12.5 kHz (narrow) or 25 kHz (wide) |
+| Squelch | 0 (open) to 8 |
+
+### Audio settings
+
+| Setting | Values |
+|---|---|
+| Volume | 1 to 8 |
+| Pre/de-emphasis, high-pass and low-pass filters | On or Off |
+| Tail tone | On or Off |
+
+These settings **cannot be read back**, so the values on screen do not reflect
+the radio's current state. Each is sent only when you press its button. **Set
+filters** sends all three filter choices together.
+
+### Previous settings
+
+Each time you program a radio successfully, its previous settings are recorded in
+**Serial log**. The log is discarded when you quit.
+
+## AllStarLink configuration
+
+In USE mode the dongle serves as the radio interface for an
+[AllStarLink](https://allstarlink.github.io/) node. The node software runs on the
+computer, not on the dongle.
+
+The **AllStarLink settings** section of the application shows suggested values
+for the dongle last selected. The following example is for a dongle on USB port
+`3-1` and node number `1999`.
+
+`simpleusb.conf`:
+
+```ini
+[1999](node-main)
+devstr = 3-1:1.0
+hdwtype = 0
+eeprom = 0
+carrierfrom = usbinvert
+ctcssfrom = no
+invertptt = no
+rxboost = no
+deemphasis = no
+preemphasis = no
+plfilter = yes
 ```
-usage: srfrs radio [-h] --frequency FREQUENCY [--offset OFFSET]
-                      [--squelch SQUELCH] [--ctcss CTCSS | --dcs DCS]
 
-optional arguments:
-  -h, --help            show this help message and exit
-  --frequency FREQUENCY
-                        Transmit frequency
-  --offset OFFSET       0.0 for no offset [default: 0.0]
-  --squelch SQUELCH     Squelch value (1 to 9) [default: 4]
-  --ctcss CTCSS         CTCSS (PL Tone) 0 for no CTCSS [default: None]
-  --dcs DCS             DCS code must me the number followed by [N normal] or
-                        [I inverse] [default: None]
+`rpt.conf`:
+
+```ini
+[1999](node-main)
+rxchannel = SimpleUSB/1999
+duplex = 1
 ```
 
-### Volume
+- Replace `1999` with your node number.
+- `devstr` identifies the USB port. Keep the dongle in the same port, or update
+  the value if you move it.
+- `deemphasis` and `preemphasis` assume the radio's emphasis filter is on.
+- Set audio levels with `simpleusb-tune-menu`.
 
+Receive detection (`carrierfrom`), tone filtering by the radio (`ctcssfrom`) and
+transmit keying (`hdwtype`, `invertptt`) have been verified on one dongle. The
+remaining values are starting points that have not been tested with a running
+AllStarLink node.
+
+See the AllStarLink documentation for
+[installation](https://allstarlink.github.io/install/debian/install/) and
+[`simpleusb.conf`](https://allstarlink.github.io/config/simpleusb_conf/).
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| "No dongle in PROGRAM mode found" | Flip the USB-C plug. In PROGRAM mode, `lsusb` lists `1a86:7523`. |
+| "Cannot open" the port: permission denied | Confirm that your user has [serial port access](#serial-port-access). |
+| "Cannot open" the port: busy or locked | Close any other program using the serial port. |
+| "The radio ... is not responding" | Confirm PROGRAM mode, reconnect the dongle and press **F5**. |
+| **F10** opens a terminal menu | Your terminal is using the key. Disable that shortcut in its preferences. |
+
+## Other tools in this repository
+
+These tools come from the upstream project.
+
+### SR-FRS command-line tool
+
+`srfrs.py` programs **SR-FRS** modules. It requires pyserial.
+
+```bash
+python3 srfrs.py --port /dev/ttyUSB0 version
+python3 srfrs.py --port /dev/ttyUSB0 radio --frequency 438.500 --offset -5
+python3 srfrs.py --port /dev/ttyUSB0 volume --level 5
+python3 srfrs.py radio --help
 ```
-usage: srfrs volume [-h] [--level LEVEL]
 
-optional arguments:
-  -h, --help     show this help message and exit
-  --level LEVEL  Volume value (1 to 8) [default: 4]
+> [!WARNING]
+> `srfrs.py` always selects wide bandwidth. It also sends `1` as the final
+> programming field, which the
+> [SR-FRS specification](SR_FRS_1WU%20%20%28UHF%29%20walkie%20talkie%20transceiver%20%26%20data%20transfer%20%20module%20%20spec.%20V106.pdf)
+> defines as enabling transmit busy lock.
+
+### Windows programming tool
+
+[`SA818_SR110_Tools.zip`](SA818_SR110_Tools.zip) contains a prebuilt Windows
+x64 program for SA818, SR110 and SR-FRS modules. It requires the CH340 USB
+driver. Its source code is not included in this repository.
+
+## Development
+
+Run the tests from the repository root. They require `pyserial` and `textual`,
+but no radio hardware.
+
+```bash
+python3 -m unittest discover tests
 ```
 
+Check code style with [Ruff](https://docs.astral.sh/ruff/):
 
-## CTCSS codes (PL Tones 38 Sets)
-
-```
-67.0, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4,
-100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0, 127.3, 131.8, 136.5,
-141.3, 146.2, 151.4, 156.7, 162.2, 167.9, 173.8, 179.9, 186.2, 192.8,
-203.5, 210.7, 218.1, 225.7, 233.6, 241.8, 250.3
+```bash
+ruff check
 ```
 
-## DCS Codes not support YET
+| Path | Contents |
+|---|---|
+| `sa818tui/app.py` | Terminal user interface |
+| `sa818tui/protocol.py` | SA818S serial protocol and validation |
+| `sa818tui/ports.py` | Dongle detection |
+| `sa818tui/jobs.py` | Tasks performed on a connected radio |
+| `sa818tui/display.py` | Formatting of settings |
+| `sa818tui/allstar.py` | Suggested AllStarLink configuration |
+| `tests/` | Unit tests and a simulated radio |
 
+### References
 
+- [NiceRF SA818S datasheet, V1.3](https://atta.szlcsc.com/upload/public/pdf/source/20231208/F2554A1B630832D89CB7DAA4AD683607.pdf)
+  (in Chinese)
+- [AllStarLink `app_rpt` source](https://github.com/AllStarLink/app_rpt)
 
+## Credits and license
 
-[1]: http://www.sunrisedigit.com/upload/file/1558943384.rar
+This repository is a fork of
+[jumbo5566/SRFRS](https://github.com/jumbo5566/SRFRS). `srfrs.py` was written by
+Fred (W6BSD) for the SR-FRS module by BG7IYN.
+
+Distributed under the BSD 2-Clause License. See [`LICENSE`](LICENSE).
+
+This is an independent project, not affiliated with or endorsed by AURSINC,
+NiceRF or AllStarLink.

@@ -1,5 +1,7 @@
 """Stand-ins for the hardware, shared by the tests."""
 
+import threading
+
 from sa818tui.ports import Port
 from sa818tui.protocol import Radio, Settings
 
@@ -34,6 +36,10 @@ class FakeModule:
     self.ignore_writes = False
     self.noise = b""  # sent ahead of every reply
     self.error = None  # raised by every write
+    # When set, commands starting with `hold_at` wait for `release`.
+    self.hold_at = None
+    self.held = threading.Event()
+    self.release = threading.Event()
     self._output = b""
 
   def __call__(self, *args, **kwargs):
@@ -49,6 +55,9 @@ class FakeModule:
     if self.error:
       raise self.error
     command = data.decode("ascii").removesuffix("\r\n")
+    if self.hold_at and command.startswith(self.hold_at):
+      self.held.set()
+      self.release.wait(5)
     self.sent.append(command)
     if self.silent:
       return

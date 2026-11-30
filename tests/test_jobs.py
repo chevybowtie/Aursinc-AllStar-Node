@@ -33,6 +33,12 @@ class JobTest(unittest.TestCase):
     self.assertEqual(outcome.settings, wanted)
     self.assertIn("441.6250", outcome.log_lines[0])
 
+  def test_program_notes_unreadable_old_settings(self):
+    self.module.fields = "garbage"
+    outcome = self.run_job(jobs.program_settings, ORIGINAL)
+    self.assertEqual(outcome.severity, "success")
+    self.assertIn("could not be read", outcome.log_lines[0])
+
   def test_program_reports_a_mismatch(self):
     self.module.ignore_writes = True
     wanted = replace(ORIGINAL, tx_freq="446.0000")

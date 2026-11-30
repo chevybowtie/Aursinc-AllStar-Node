@@ -14,12 +14,17 @@ from textual.widgets import (Button, Collapsible, Footer, Header, Input, Label,
 from . import jobs
 from .allstar import suggested_config
 from .display import compare
-from .ports import find_ports
+from .jobs import JobKind
+from .ports import ScanError, find_ports
 from .protocol import (NO_TONE, SQUELCH_LEVELS, TONES, VOLUME_LEVELS, Radio,
                        RadioError, Settings)
 
 NO_DEVICE = ("No dongle in PROGRAM mode found. Plug one in, or flip its "
              "USB-C plug.")
+MISSING_PORT = ("Serial port {} was not found. Check the --port path, or "
+                "reconnect the adapter.")
+NOT_READY = ("Not programmed: F2 was pressed before the app was ready. "
+             "Press F2 again.")
 BLANK_FORM = Settings(wide=True, tx_freq="", rx_freq="", tx_tone=NO_TONE,
                       squelch=1, rx_tone=NO_TONE)
 # The form has one widget for each setting, with the setting's name as its id.
@@ -101,15 +106,24 @@ class SA818App(App, inherit_bindings=False):
     self.selected_port = None
     self.on_radio = None  # Settings last read from the selected dongle
     self.firmware = ""
-    self.busy = False
+    self.current_job = None  # the JobKind of the job now running
+    self._job_port = None
     self._needs_read = False
+    # (message, severity): bad news about a write, kept until the user acts
+    self._alert = None
+    self._quit_pending = False
+
+  @property
+  def busy(self):
+    """Whether a job is running."""
+    return self.current_job is not None
 
   # Layout
 
   def compose(self) -> ComposeResult:
     """Build the screen."""
     yield Header()
-    yield Static(NO_DEVICE, id="status", markup=False)
+    yield Static(self._no_device_message(), id="status", markup=False)
     with VerticalScroll():
       with Horizontal(id="device-row"):
         yield Select([], prompt="No dongle found", id="device")
@@ -200,7 +214,10 @@ class SA818App(App, inherit_bindings=False):
 
   def poll_ports(self):
     """Notice dongles being plugged in, unplugged or swapped."""
-    ports = self._find_ports(self._requested_device)
+    try:
+      ports = self._find_ports(self._requested_device)
+    except ScanError:
+      return  # try again at the next poll
     if ports == self.ports:
       return
     previous = self.selected_port
@@ -209,7 +226,7 @@ class SA818App(App, inherit_bindings=False):
       self._select_port(ports[0] if ports else None)
     self._list_ports()
     if previous and not ports:
-      self._show_status(NO_DEVICE)
+      self._show_news(self._no_device_message())
 
   def _list_ports(self):
     """Fill the device list and highlight the selected port."""
@@ -236,7 +253,7 @@ class SA818App(App, inherit_bindings=False):
     """Read a newly selected dongle as soon as nothing else is running."""
     if self._needs_read and not self.busy:
       self._needs_read = False
-      self.action_read()
+      self._start_read()
 
   # Events
 
@@ -272,6 +289,21 @@ class SA818App(App, inherit_bindings=False):
     status = self._widget("#status", Static)
     status.set_classes(severity)
     status.update(message)
+
+  def _show_news(self, message, severity=""):
+    """Show a routine message, unless an alert is still waiting."""
+    self._show_status(*(self._alert or (message, severity)))
+
+  def _raise_alert(self, message, severity, reminder=None):
+    """Show bad news, and keep showing it (as `reminder`) until acted on."""
+    self._alert = (reminder or message, severity)
+    self._show_status(message, severity)
+
+  def _no_device_message(self):
+    """Say why there is nothing to talk to."""
+    if self._requested_device:
+      return MISSING_PORT.format(self._requested_device)
+    return NO_DEVICE
 
   def _append_log(self, line):
     """Add a line to the serial log."""
@@ -319,18 +351,36 @@ class SA818App(App, inherit_bindings=False):
   # Actions
 
   def action_read(self):
-    """Read the selected radio."""
-    self._start_job("Reading...", jobs.read_settings)
+    """Read the selected radio, as asked by the user."""
+    if not self.busy:
+      self._alert = None
+      self._start_read()
 
   def action_program(self):
     """Program the selected radio with the form's settings."""
+    if (self.current_job is JobKind.PROGRAM
+        and self._job_port == self.selected_port):
+      return  # already doing what was asked
+    if self.busy or self.selected_port is None:
+      self._raise_alert(NOT_READY, "warning")
+      return
+    self._alert = None
     try:
       wanted = self._read_form().validated()
     except RadioError as err:
-      self._show_status(f"Not programmed: {err}", "error")
+      self._raise_alert(f"Not programmed: {err}", "error")
       return
-    self._start_job("Programming...",
+    self._start_job(JobKind.PROGRAM,
                     partial(jobs.program_settings, wanted))
+
+  async def action_quit(self):
+    """Quit, letting any write to a radio finish first."""
+    if self.current_job in (None, JobKind.READ):
+      self.exit()
+    else:
+      self._quit_pending = True
+      self._show_status("Finishing the current write, then quitting...",
+                        "warning")
 
   def send_volume(self):
     """Send the chosen volume to the radio."""
@@ -356,18 +406,24 @@ class SA818App(App, inherit_bindings=False):
 
   def _send_setting(self, change, confirmation):
     """Start a job for a setting that cannot be read back."""
-    self._start_job("Sending...",
+    self._alert = None
+    self._start_job(JobKind.SETTING,
                     partial(jobs.send_setting, change, confirmation))
 
   # Jobs: serial work, kept off the UI thread
 
-  def _start_job(self, activity, job):
+  def _start_read(self):
+    """Read the selected radio."""
+    self._start_job(JobKind.READ, jobs.read_settings)
+
+  def _start_job(self, kind, job):
     """Run `job` on the selected port, unless another job is running."""
     if self.busy or self.selected_port is None:
       return
-    self.busy = True
+    self.current_job = kind
+    self._job_port = self.selected_port
     self._update_buttons()
-    self._show_status(f"{activity} {self.selected_port.label}")
+    self._show_status(f"{kind.value} {self.selected_port.label}")
     self._run_job(self.selected_port, job)
 
   @work(thread=True)
@@ -385,27 +441,35 @@ class SA818App(App, inherit_bindings=False):
 
   def _job_failed(self, port, message):
     """Report an error from a job."""
-    self.busy = False
+    kind, self.current_job = self.current_job, None
     self._append_log(f"Error: {message}")
-    # Also report if the dongle has gone and nothing has replaced it.
-    if self.selected_port in (port, None):
+    if port == self.selected_port:
       # A failed write leaves the radio's state unknown.
       self.on_radio = None
       self._refresh_comparison()
-      self._show_status(f"{message} {port.label}", "error")
-    self._job_finished()
+    text = f"{message} {port.label}"
+    if kind is not JobKind.READ:
+      # Reported even if the dongle has since been unplugged or replaced.
+      self._raise_alert(text, "error", reminder=f"Earlier: {text}")
+    elif self.selected_port in (port, None):
+      self._show_status(text, "error")
+    self._job_finished(succeeded=False, message=text)
 
   def _job_succeeded(self, port, outcome):
     """Show the result of a job."""
-    self.busy = False
+    self.current_job = None
     for line in outcome.log_lines:
       self._append_log(line)
-    # A result for a dongle that is no longer selected is out of date.
-    if port == self.selected_port:
-      self._show_status(f"{outcome.message} {port.label}", outcome.severity)
-      if outcome.settings is not None:
-        self._show_reading(outcome.settings, outcome.firmware)
-    self._job_finished()
+    succeeded = outcome.severity == "success"
+    text = f"{outcome.message} {port.label}"
+    if not succeeded:
+      self._raise_alert(text, outcome.severity, reminder=f"Earlier: {text}")
+    elif self.selected_port in (port, None):
+      self._show_news(text, outcome.severity)
+    # Settings from a dongle that is no longer selected are out of date.
+    if port == self.selected_port and outcome.settings is not None:
+      self._show_reading(outcome.settings, outcome.firmware)
+    self._job_finished(succeeded, text)
 
   def _show_reading(self, settings, firmware):
     """Take in settings just read, filling the form if it is untouched."""
@@ -415,8 +479,15 @@ class SA818App(App, inherit_bindings=False):
       self.copy_from_radio()
     self._refresh_comparison()
 
-  def _job_finished(self):
-    """Free the controls and start any read that had to wait."""
+  def _job_finished(self, succeeded, message):
+    """Free the controls, then quit if asked to, or start a waiting read."""
+    if self._quit_pending:
+      self._quit_pending = False
+      if succeeded:
+        self.exit(message=message)
+        return
+      # Stay open so that the problem can be seen.
+      self._show_status(f"{message} Press F10 again to quit.", "error")
     self._update_buttons()
     self._read_if_needed()
 

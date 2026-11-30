@@ -1,14 +1,19 @@
 """Tests for the serial protocol."""
 
+import errno
+import os
+import tempfile
 import termios
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 import serial
 from fakes import ORIGINAL, ORIGINAL_FIELDS, FakeModule, radio_factory
 
-from sa818tui.protocol import (TONES, NoReplyError, Radio, RadioError,
-                               Settings, parse_frequency)
+from sa818tui.protocol import (OPEN_ATTEMPTS, TONES, NoReplyError, Radio,
+                               RadioError, Settings, UnreadableSettingsError,
+                               parse_frequency)
 
 
 class FrequencyTest(unittest.TestCase):
@@ -113,6 +118,44 @@ class ConnectionTest(unittest.TestCase):
       with Radio("fake", serial_factory=refuse):
         pass
 
+  def open_with(self, *outcomes):
+    """Open a radio whose port fails with each of `outcomes` in turn."""
+    factory = mock.Mock(side_effect=[*outcomes, self.module])
+    with mock.patch("sa818tui.protocol.OPEN_RETRY_DELAY", 0):
+      with Radio("fake", timeout=0.05, settle=0, serial_factory=factory):
+        pass
+    return factory
+
+  def test_termios_error_while_opening(self):
+    with self.assertRaisesRegex(RadioError, "Cannot open fake"):
+      self.open_with(termios.error(5, "Input/output error"))
+
+  def test_waits_for_a_new_device_to_become_accessible(self):
+    denied = serial.SerialException(errno.EACCES, "Permission denied")
+    factory = self.open_with(denied, denied)
+    self.assertEqual(factory.call_count, 3)
+
+  def test_gives_up_if_access_stays_denied(self):
+    denied = serial.SerialException(errno.EACCES, "Permission denied")
+    with self.assertRaisesRegex(RadioError, "Permission denied"):
+      self.open_with(*[denied] * OPEN_ATTEMPTS)
+
+  def test_other_open_errors_are_not_retried(self):
+    missing = serial.SerialException(errno.ENOENT, "No such file")
+    factory = mock.Mock(side_effect=missing)
+    with self.assertRaises(RadioError):
+      with Radio("fake", serial_factory=factory):
+        pass
+    self.assertEqual(factory.call_count, 1)
+
+  @unittest.skipIf(os.geteuid() == 0, "root can open any file")
+  def test_pyserial_reports_denied_access_by_error_number(self):
+    with tempfile.NamedTemporaryFile() as device:
+      os.chmod(device.name, 0)
+      with self.assertRaises(serial.SerialException) as caught:
+        serial.Serial(device.name)
+    self.assertEqual(caught.exception.errno, errno.EACCES)
+
   def test_retries_until_answered(self):
     self.module.unanswered = 2
     with self.make_radio("fake"):
@@ -189,6 +232,23 @@ class CommandTest(unittest.TestCase):
         with self.assertRaises(RadioError):
           method(replace(ORIGINAL, tx_freq="1"))
     self.assertEqual(self.module.sent, ["AT+DMOCONNECT"])
+
+  def test_program_replaces_unreadable_settings(self):
+    self.module.fields = "1,441.6250,441.6250,0000,,0000"
+    before, after = self.radio.program(ORIGINAL)
+    self.assertIsNone(before)
+    self.assertEqual(after, ORIGINAL)
+
+  def test_unreadable_settings_have_their_own_error(self):
+    self.module.fields = "garbage"
+    with self.assertRaises(UnreadableSettingsError):
+      self.radio.read()
+
+  def test_program_does_not_write_if_the_radio_stops_answering(self):
+    self.module.silent = True
+    with self.assertRaises(NoReplyError):
+      self.radio.program(ORIGINAL)
+    self.assertFalse(self.module.commands_setting_something())
 
   def test_failed_read_back_says_settings_were_accepted(self):
     self.module.mute_after_write = True
