@@ -1,5 +1,44 @@
 # WINDOWS SA-818 SA818  SR110  SR-FRS Radio Module Programming Tools for win7 win10 x64
 
+## Linux terminal UI for SA818S dongles
+
+`sa818-tui` reads and programs SA818S radios from a terminal, including over
+SSH. It does not support SR-FRS modules; use `srfrs.py` (below) for those.
+
+Install it from a clone of this repository, then run it:
+
+```
+$ pipx install .
+$ sa818-tui
+```
+
+Your user needs access to the serial port (on Debian, the `dialout` group).
+
+1. Plug the USB-C connector in the **PROGRAM** orientation. The dongle is
+   detected and its settings are read.
+2. Edit the new settings and press **F2**. The program writes them, reads them
+   back and reports whether they match.
+3. To program another dongle the same way, plug it in and press **F2**. The form
+   keeps your settings.
+4. Flip the connector to **USE** for normal operation.
+
+With several dongles plugged in, pick one from the list at the top. Each is
+named by its USB port because the adapters have no serial numbers. Use
+`--port /dev/ttyUSB0` if your adapter is not a CH340.
+
+Volume, filters and tail tone are under "Audio settings". They can be set but
+not read back, and each is sent only when you press its button. The earlier
+settings of a radio are shown in "Serial log" each time you program it.
+
+Run the tests, which need no hardware, with
+`python3 -m unittest discover tests` (requires `textual` and `pyserial`). Check
+the style with `ruff check`.
+
+**Before transmitting, consult the band plan for your country and use only a
+frequency you are allowed to use.**
+
+## Windows tools
+
 <img src="Change FREQ.jpg" width="550" height="800" />
 2023/02 add new Windows x64 tools for SA818 SA-818 SRFRS SR110 both Module Support now!
 
