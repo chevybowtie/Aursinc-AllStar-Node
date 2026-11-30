@@ -12,6 +12,7 @@ from textual.widgets import (Button, Collapsible, Footer, Header, Input, Label,
                              RichLog, Select, Static)
 
 from . import jobs
+from .allstar import suggested_config
 from .display import compare
 from .ports import find_ports
 from .protocol import (NO_TONE, SQUELCH_LEVELS, TONES, VOLUME_LEVELS, Radio,
@@ -35,7 +36,7 @@ ON_OFF_OPTIONS = [("On", "on"), ("Off", "off")]
 RADIO_BUTTONS = ("read", "program", "set_volume", "set_filters", "set_tail")
 
 
-class SA818App(App):
+class SA818App(App, inherit_bindings=False):
   """Read and program the radio on a selected serial port."""
 
   TITLE = "SA818S programmer"
@@ -72,12 +73,16 @@ class SA818App(App):
   .buttons { height: auto; align-horizontal: right; }
   .buttons Button { margin-left: 1; }
   #log { height: 12; }
+  #allstar { width: auto; }
   """
 
   BINDINGS = [
     Binding("f5", "read", "Read radio"),
     Binding("f2", "program", "Program radio"),
-    Binding("ctrl+q", "quit", "Quit"),
+    Binding("f10", "quit", "Quit", priority=True),
+    # Replacing Textual's own bindings drops Ctrl+Q. Keep its Ctrl+C hint,
+    # which tells the user how to quit.
+    Binding("ctrl+c", "help_quit", show=False, system=True),
   ]
 
   def __init__(self, port=None, finder=find_ports, radio_factory=Radio,
@@ -118,6 +123,8 @@ class SA818App(App):
         yield from self._compose_audio()
       with Collapsible(title="Serial log"):
         yield RichLog(id="log", wrap=True, markup=False)
+      with Collapsible(title="AllStarLink settings", collapsed=False):
+        yield Static(suggested_config(), id="allstar", markup=False)
     yield Footer()
 
   def _compose_form(self):
@@ -217,6 +224,10 @@ class SA818App(App):
     self.on_radio = None
     self.firmware = ""
     self._needs_read = port is not None
+    # Keep the last dongle's settings on screen after it is unplugged, as they
+    # are needed once it has been flipped to USE.
+    if port:
+      self._widget("#allstar", Static).update(suggested_config(port.usb_port))
     self._refresh_comparison()
     self._update_buttons()
     self._read_if_needed()

@@ -10,6 +10,7 @@ from fakes import (ORIGINAL, ORIGINAL_FIELDS, OTHER_PORT, PORT, FakeModule,
                    radio_factory)
 from textual.app import App
 from textual.screen import ModalScreen
+from textual.widgets import Collapsible
 
 from sa818tui.app import BLANK_FORM, SA818App, main
 from sa818tui.ports import Port
@@ -263,6 +264,70 @@ class AudioTest(AppTestCase):
     self.assertEqual(self.module.commands_setting_something(), [
       "AT+SETFILTER=0,0,0", "AT+SETTAIL=0",
       "AT+SETFILTER=0,1,0", "AT+SETTAIL=1"])
+
+
+class QuitTest(AppTestCase):
+  """Leaving the program."""
+
+  async def test_f10_quits_while_typing(self):
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      self.app.query_one("#tx_freq").focus()
+      await pilot.press("f10")
+      await pilot.pause()
+      self.assertEqual(self.app.return_code, 0)
+
+  async def test_f10_quits_from_a_popup(self):
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      await self.app.push_screen(ModalScreen())
+      await pilot.press("f10")
+      await pilot.pause()
+      self.assertEqual(self.app.return_code, 0)
+
+  async def test_ctrl_q_does_not_quit(self):
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      await pilot.press("ctrl+q")
+      await pilot.pause()
+      self.assertIsNone(self.app.return_code)
+
+
+class AllStarTest(AppTestCase):
+  """The suggested AllStarLink settings."""
+
+  def config(self):
+    return str(self.app.query_one("#allstar").render())
+
+  async def test_section_is_open_and_below_the_serial_log(self):
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      sections = list(self.app.query(Collapsible))
+      self.assertEqual(
+        [(section.title, section.collapsed) for section in sections[-2:]],
+        [("Serial log", True), ("AllStarLink settings", False)])
+
+  async def test_follows_the_selected_dongle(self):
+    self.ports.append(OTHER_PORT)
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      self.assertIn("devstr = 3-1:1.0", self.config())
+      self.set_value("device", OTHER_PORT.device)
+      await self.settle(pilot)
+      self.assertIn("devstr = 3-2:1.0", self.config())
+
+  async def test_stays_after_the_dongle_is_unplugged(self):
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      self.ports.clear()
+      await self.settle(pilot)
+      self.assertIn("devstr = 3-1:1.0", self.config())
+
+  async def test_before_any_dongle_is_seen(self):
+    self.ports.clear()
+    async with self.run_app() as pilot:
+      await self.settle(pilot)
+      self.assertIn("USB port not known", self.config())
 
 
 class RobustnessTest(AppTestCase):

@@ -22,6 +22,8 @@ Your user needs access to the serial port (on Debian, the `dialout` group).
    keeps your settings.
 4. Flip the connector to **USE** for normal operation.
 
+Press **F5** to read the radio again and **F10** to quit.
+
 With several dongles plugged in, pick one from the list at the top. Each is
 named by its USB port because the adapters have no serial numbers. Use
 `--port /dev/ttyUSB0` if your adapter is not a CH340.
@@ -29,6 +31,10 @@ named by its USB port because the adapters have no serial numbers. Use
 Volume, filters and tail tone are under "Audio settings". They can be set but
 not read back, and each is sent only when you press its button. The earlier
 settings of a radio are shown in "Serial log" each time you program it.
+
+"AllStarLink settings" suggests `simpleusb.conf` and `rpt.conf` values for the
+dongle last selected, including its `devstr`. Treat them as a starting point and
+check receive and transmit with `simpleusb-tune-menu`.
 
 Run the tests, which need no hardware, with
 `python3 -m unittest discover tests` (requires `textual` and `pyserial`). Check
